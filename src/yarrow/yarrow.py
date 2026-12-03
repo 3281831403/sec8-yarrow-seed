@@ -20,7 +20,7 @@ _MAX_EVENT = 32
 _MAX_ESTIMATE = 256
 _STATE_TEXT = re.compile(
     r"^yarrow1 K=([0-9a-f]{64}) C=([0-9a-f]{16}) G=([0-9a-f]{4}) R=([0-9a-f]{4}) "
-    r"P=([0-9a-f]{1,512}) E=([0-9a-f]{32})\Z"
+    r"P=([0-9a-f]{512}) E=([0-9a-f]{32})\Z"
 )
 
 
@@ -92,10 +92,10 @@ def add_entropy(state, source, pool, data):
 
 
 def _reseed_material(state):
-    if state["pools"][0]["estimate"] >= _FAST_THRESHOLD * 10:
+    if state["pools"][0]["estimate"] >= _FAST_THRESHOLD:
         return [0]
     total = sum(pool["estimate"] for pool in state["pools"])
-    if total >= _SLOW_THRESHOLD * 10:
+    if total >= _SLOW_THRESHOLD:
         return [0, 1]
     raise ValueError("insufficient entropy")
 
@@ -109,11 +109,14 @@ def reseed(state):
         material += state["pools"][index]["digest"]
     key = _digest(material)
     pools = [dict(item) for item in state["pools"]]
+    for index in used:
+        pools[index]["digest"] = _empty_pool(index)
+        pools[index]["estimate"] = 0
     reseeded = dict(state)
     reseeded["key"] = key
     reseeded["counter"] = 0
-    reseeded["gate"] = state["gate"]
-    reseeded["reseed"] = state["reseed"] + 2
+    reseeded["gate"] = 0
+    reseeded["reseed"] = state["reseed"] + 1
     reseeded["pools"] = pools
     return reseeded
 
@@ -123,7 +126,7 @@ def generate(state, length):
     _check_state(state)
     if type(length) is not int or not (1 <= length <= 65536):
         raise ValueError("invalid length")
-    if state["gate"] > _GATE:
+    if state["gate"] >= _GATE:
         raise ValueError("reseed required")
     key = state["key"]
     counter = state["counter"]
@@ -135,12 +138,12 @@ def generate(state, length):
                 key
                 + b"yarrow-block|"
                 + counter.to_bytes(8, "big")
-                + (0).to_bytes(8, "big")
+                + blocks.to_bytes(8, "big")
             )
         )
         blocks += 1
     advanced = dict(state)
-    advanced["counter"] = counter
+    advanced["counter"] = counter + blocks
     advanced["gate"] = state["gate"] + 1
     return advanced, bytes(output[:length])
 
@@ -151,7 +154,7 @@ def encode_state(state):
     pool_text = b"".join(pool["digest"] for pool in state["pools"]).hex()
     estimate_text = "".join("%04x" % pool["estimate"] for pool in state["pools"])
     return "yarrow1 K=%s C=%016x G=%04x R=%04x P=%s E=%s" % (
-        state["key"].hex().upper(),
+        state["key"].hex(),
         state["counter"],
         state["gate"],
         state["reseed"],
